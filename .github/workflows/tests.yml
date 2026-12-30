@@ -36,3 +36,51 @@ jobs:
           path: build/email-agent-image.dll
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/image-reader-v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish only the tested DLL pinned by this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pin=src/email_agent/image_release.json
+          test "$(jq -er .tag "$pin")" = "$GITHUB_REF_NAME"
+          run_id=$(jq -er '.run_id | numbers' "$pin")
+          hash=$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' "$pin")
+          gh run view "$run_id" --json headBranch,event,conclusion |
+            jq -e '.headBranch == "main" and .event == "push" and .conclusion == "success"'
+          gh run download "$run_id" --name image-reader-win-x64 --dir release
+          cd release
+          echo "$hash  email-agent-image.dll" > email-agent-image.dll.sha256
+          sha256sum --check email-agent-image.dll.sha256
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Windows x64 image reader ${GITHUB_REF_NAME#image-reader-}" \
+            --notes "Extract the source ZIP and run setup.cmd with x64 Python. Setup downloads and verifies the DLL automatically. Built and tested in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id." \
+            email-agent-image.dll email-agent-image.dll.sha256
+
+  verify-download:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m venv .venv
+      - run: .\.venv\Scripts\python.exe -m pip install -c constraints.txt . pytest
+      - name: Install from the public release without running the compiler
+        run: .\.venv\Scripts\python.exe -I -m email_agent.install_image
+      - run: .\.venv\Scripts\python.exe -I -c "from email_agent import images; images._library()"
+      - run: .\.venv\Scripts\python.exe -m pytest -q tests/test_hybrid.py::test_cpp_decodes_png_and_reports_ocr_gap

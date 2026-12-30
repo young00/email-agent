@@ -8,9 +8,9 @@ Use Codex on your Windows PC to read and send email through **Classic Outlook**.
 
 You need Classic Outlook for Windows with your POP3 profile working, [Python 3.11 or newer](https://www.python.org/downloads/windows/) and [Codex](https://developers.openai.com/codex/cli/) running locally on Windows. Use the same signed-in Windows user and privilege level for all three. A cloud session, WSL process, remote service or the new Outlook app cannot use this desktop COM connection directly.
 
-1. Clone or extract the project into a permanent local folder, for example `C:\Tools\email-agent`. If you downloaded a ZIP, extract it before running anything.
+1. Clone the project or download **Source code (zip)** from [GitHub Releases](https://github.com/young00/email-agent/releases). Extract it into a permanent local folder, for example `C:\Tools\email-agent`.
 2. Open **Outlook (classic)** with your usual profile. Leave it running. You don't have to select an email.
-3. Double-click **`setup.cmd`**. It creates a Python environment in `.venv`, installs the project and lists POP3 accounts. Enter the number of your account. Check the reported account and store.
+3. Double-click **`setup.cmd`**. It creates a Python environment in `.venv`, installs the project and lists POP3 accounts. On Windows with x64 Python, setup also downloads and verifies the precompiled image reader. You don't need Visual Studio. Enter the number of your account. Check the reported account and store.
 4. Look for `"connected": true`, `"body_access": "text"` and `"send_enabled": false`. The body test prints only a status and character count. Other statuses are explained below.
 5. If the Codex CLI is on PATH the script registers the local MCP server as `email-agent`. Otherwise it prints a ready-to-copy section for `%USERPROFILE%\.codex\config.toml`. Add that section once. Restart Codex and start a new chat.
 
@@ -40,12 +40,12 @@ To upgrade an existing setup, close any running Email Agent servers and run the 
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -c constraints.txt .
-.\native\build_image.cmd
+.\.venv\Scripts\python.exe -I -m email_agent.install_image
 ```
 
-The second command enables local PNG and JPEG reading on Windows x64. It requires the Visual Studio C++ x64 build tools and a Windows SDK with C++/WinRT. Fresh installs via `setup.cmd` try this step automatically. Without the DLL, the agent marks images as unsupported and can still process the other files. Rebuild the DLL after recreating the environment.
+The second command enables local PNG and JPEG reading on Windows with x64 Python. It downloads `email-agent-image.dll` from the specific GitHub release in [image_release.json](src/email_agent/image_release.json). It checks the file's SHA-256 against the value installed with the project and tests that Windows can load it before replacing the DLL in `.venv\Scripts`. A matching copy is reused without a download. No email or attachment is sent to GitHub.
 
-The build checks whether the selected compiler can use the Windows SDK's C++/WinRT headers in C++20 mode. It uses C++17 for older combinations that fail this check. The build prints the selected standard and SDK version. For details of the check, see `build\probe_winrt.log`.
+If the download fails, `setup.cmd` leaves any existing DLL in place. On a fresh x64 install it tries `native\build_image.cmd` as a fallback. You can also run that command manually with the Visual Studio C++ x64 build tools and a Windows SDK with C++/WinRT. Without a working DLL the other attachment readers still work. To retry just the download after closing the agent, run the second command above.
 
 1. Call `list_attachments` with a message ID. Check the one-based `index` and filename. Duplicate names can have different indexes. The `supported` field checks the type, extension, reader availability and reported size. It cannot establish whether the file is readable.
 2. Call `summarize_attachment` with the same ID and index. Documents return selected source passages. Spreadsheets return row counts and up to five frequent values for each of up to three recognized status columns per sheet. These are local, rule-based highlights. Codex can turn them into a task summary. There is no additional model service or API key.
@@ -164,6 +164,8 @@ Codex starts the Python MCP server over standard input/output with no listening 
 
 ## Development
 
+The local image build checks the compiler and Windows SDK together. It uses C++20 when supported and C++17 for older combinations. See `build\probe_winrt.log` for details.
+
 ```powershell
 uv sync --locked
 uv run --locked pytest -q
@@ -172,5 +174,11 @@ uv run --locked ruff format --check .
 ```
 
 Tests exercise a simulated Outlook object model, a real MCP stdio subprocess and in-memory MCP clients. They don't access a live mailbox. Use the Windows setup probe to verify the actual COM integration. After dependency changes, regenerate `constraints.txt` for the pip installer with `uv export --locked --no-dev --no-emit-project --no-hashes --no-annotate --format requirements.txt -o constraints.txt`.
+
+### Publishing a Windows x64 image reader
+
+1. Push the reader changes to `main`. A successful **Tests** run saves `image-reader-win-x64` for 14 days. Its summary shows the run ID and the SHA-256 of the DLL inside the artifact.
+2. Set a new `image-reader-vX.Y.Z` tag, that run ID and the DLL checksum in `src/email_agent/image_release.json`. Commit the pin to `main` and wait for tests to pass.
+3. Create and push the matching tag on that commit. The tag workflow checks the build and checksum, publishes the original DLL and its `.sha256` file, then tests a clean download and PNG decode on Windows. Check the **verify-download** job. Regular branch pushes and pull requests cannot publish a release.
 
 **Implementation references** · [Account delivery store](https://learn.microsoft.com/en-us/office/vba/api/outlook.account.deliverystore) · [GetItemFromID](https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.getitemfromid) · [SendUsingAccount](https://learn.microsoft.com/en-us/office/vba/api/outlook.mailitem.sendusingaccount) · [Codex MCP](https://developers.openai.com/codex/mcp/)
