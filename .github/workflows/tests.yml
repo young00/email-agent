@@ -17,6 +17,22 @@ jobs:
       - run: python -m venv .venv
       - run: .\.venv\Scripts\python.exe -m pip install -c constraints.txt . pytest ruff
       - run: .\native\build_image.cmd
+      - name: Require a loadable Windows image reader
+        run: .\.venv\Scripts\python.exe -I -c "from email_agent import images; images._library()"
       - run: .\.venv\Scripts\ruff.exe check .
       - run: .\.venv\Scripts\ruff.exe format --check .
       - run: .\.venv\Scripts\python.exe -m pytest -q
+      - name: Record the tested DLL checksum
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          Copy-Item .venv/Scripts/email-agent-image.dll build/email-agent-image.dll
+          $hash = (Get-FileHash build/email-agent-image.dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          "Image reader build $env:GITHUB_RUN_ID SHA256 $hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - name: Save the tested Windows x64 DLL
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-reader-win-x64
+          path: build/email-agent-image.dll
+          if-no-files-found: error
+          retention-days: 14

@@ -90,6 +90,7 @@ def test_cpp_decodes_png_and_reports_ocr_gap():
     result = attachments.process("one.png", raw)
     assert result["engine"] == "cpp"
     assert result["image"]["width"] == result["image"]["height"] == 1
+    assert result["image"]["rgb_fnv1a"] == "f921091be4163e9e"
     assert result["image"]["ocr"] in ("no_text", "unavailable")
     assert result["truncated"] and result["warning"]
     assert attachments.process("one.png", raw, 0)["text"] == ""
