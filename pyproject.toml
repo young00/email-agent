@@ -1,0 +1,26 @@
+[project]
+name = "email-agent"
+version = "0.1.0"
+description = "Read and send mail in Classic Outlook for Windows from Codex via COM"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "anyio>=4.8,<5",
+    "email-validator>=2.2,<3",
+    "mcp>=1.24,<2",
+    "pywin32>=308; sys_platform == 'win32'",
+    "pydantic>=2.11,<3",
+]
+
+[project.scripts]
+email-agent = "email_agent.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest>=8.4,<10", "ruff>=0.13,<1"]
+
+[tool.ruff]
+line-length = 100
