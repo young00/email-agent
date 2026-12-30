@@ -45,6 +45,8 @@ To upgrade an existing setup, close any running Email Agent servers and run the 
 
 The second command enables local PNG and JPEG reading on Windows x64. It requires the Visual Studio C++ x64 build tools and a Windows SDK with C++/WinRT. Fresh installs via `setup.cmd` try this step automatically. Without the DLL, the agent marks images as unsupported and can still process the other files. Rebuild the DLL after recreating the environment.
 
+The build checks whether the selected compiler can use the Windows SDK's C++/WinRT headers in C++20 mode. It uses C++17 for older combinations that fail this check. The build prints the selected standard and SDK version. For details of the check, see `build\probe_winrt.log`.
+
 1. Call `list_attachments` with a message ID. Check the one-based `index` and filename. Duplicate names can have different indexes. The `supported` field checks the type, extension, reader availability and reported size. It cannot establish whether the file is readable.
 2. Call `summarize_attachment` with the same ID and index. Documents return selected source passages. Spreadsheets return row counts and up to five frequent values for each of up to three recognized status columns per sheet. These are local, rule-based highlights. Codex can turn them into a task summary. There is no additional model service or API key.
 3. Use `read_attachment` to verify details such as dates, owners and row values. Follow `next_offset` until null. Check `truncated` and `warning` even on the last page. A partial count covers only inspected data.
