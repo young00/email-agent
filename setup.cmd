@@ -18,6 +18,10 @@ python -m venv .venv || goto failed
 :install
 ".venv\Scripts\python.exe" -c "import sys; sys.exit(sys.version_info < (3,11))" || goto version
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -c constraints.txt . || goto failed
+if exist ".venv\Scripts\email-agent-image.dll" goto register
+call native\build_image.cmd
+if errorlevel 1 echo Optional image support unavailable. You can run native\build_image.cmd later.
+:register
 ".venv\Scripts\python.exe" -I -m email_agent setup --register %* || goto failed
 echo.
 echo Setup completed. Follow any Codex instructions above.

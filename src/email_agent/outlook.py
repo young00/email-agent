@@ -2,10 +2,12 @@
 
 import re
 import sys
+import tempfile
 import threading
 from collections import Counter
+from pathlib import Path
 
-from . import profile
+from . import attachments, images, profile
 from .mail import MailError, Outgoing
 from .profile import Profile
 
@@ -14,9 +16,11 @@ OL_MAIL = 43
 OL_MAIL_ITEM = 0
 OL_FORMAT_PLAIN = 1
 OL_TO = 1
+OL_BY_VALUE = 1
 FOLDERS = {"inbox": 6, "sentitems": 5}
 CHUNK = 12000
 _LOCK = threading.Lock()
+_PARSERS = threading.BoundedSemaphore(2)
 
 
 def on_desktop(operation):
@@ -88,6 +92,10 @@ def _identifier(value):
 
 
 def _header(item, folder):
+    try:
+        attachment_count = item.Attachments.Count
+    except Exception:  # noqa: BLE001 - metadata access should not block reading mail
+        attachment_count = None
     return {
         "id": item.EntryID,
         "folder": folder.FolderPath,
@@ -97,6 +105,68 @@ def _header(item, folder):
         "to": item.To,
         "received": item.ReceivedTime.isoformat(),
         "unread": bool(item.UnRead),
+        "attachment_count": attachment_count,
+    }
+
+
+def _attachment_info(file, index):
+    name = file.FileName or ""
+    size = file.Size
+    reason = None
+    if file.Type != OL_BY_VALUE:
+        reason = "Only attached files are supported. Linked and embedded objects are skipped."
+    elif not attachments.suffix_for(name):
+        reason = "Unsupported file format."
+    elif attachments.suffix_for(name) in images.SUFFIXES and not images.available():
+        reason = "The Windows image reader is not installed."
+    elif not 0 < size <= attachments.MAX_BYTES:
+        reason = "Attachment is empty or exceeds the 15 MiB limit."
+    return {
+        "index": index,
+        "filename": name,
+        "size_bytes": size,
+        "supported": reason is None,
+        "reason": reason,
+    }
+
+
+def attachment_content(message_id, index, offset=None):
+    """Release Outlook and its thread lock before starting the local parser."""
+    if offset is not None and offset < 0:
+        raise MailError("Choose a nonnegative offset.")
+    with _PARSERS:
+        info, data = call(Mailbox.attachment, message_id, index)
+        result = attachments.process(info["filename"], data, offset)
+    return {"message_id": message_id, **info, **result}
+
+
+def summarize_attachments(message_id, offset=0):
+    """One result per file, including skipped files, without exposing raw data."""
+    if offset < 0:
+        raise MailError("Choose a nonnegative offset.")
+    files = call(Mailbox.list_attachments, message_id)["attachments"]
+    results = []
+    end = offset + 5
+    for info in files[offset:end]:
+        if not info["supported"]:
+            results.append({**info, "status": "skipped"})
+            continue
+        try:
+            result = attachment_content(message_id, info["index"])
+        except MailError as error:
+            reason = "Attachment could not be read."
+            if "NASCA DRM" in str(error):
+                reason = "NASCA DRM protected. Use the approved company viewer."
+            results.append({**info, "status": "unavailable", "reason": reason})
+            continue
+        # Detailed tables are available through summarize_attachment on demand.
+        result.pop("sheets", None)
+        result.pop("message_id")
+        results.append({**result, "status": "partial" if result["truncated"] else "read"})
+    return {
+        "message_id": message_id,
+        "attachments": results,
+        "next_offset": end if end < len(files) else None,
     }
 
 
@@ -268,6 +338,48 @@ class Mailbox:
             "body": text[offset:end],
             "next_offset": end if end < len(text) else None,
         }
+
+    def list_attachments(self, message_id):
+        files = self._item(message_id).Attachments
+        result = []
+        for index in range(1, files.Count + 1):
+            try:
+                result.append(_attachment_info(files.Item(index), index))
+            except Exception:  # noqa: BLE001 - report unavailable files individually
+                result.append(
+                    {
+                        "index": index,
+                        "supported": False,
+                        "reason": "Outlook did not expose the attachment metadata.",
+                    }
+                )
+        return {"message_id": message_id, "attachments": result}
+
+    def attachment(self, message_id, index):
+        files = self._item(message_id).Attachments
+        if not 1 <= index <= files.Count:
+            raise MailError("Choose a one-based index from list_attachments.")
+        try:
+            file = files.Item(index)
+            info = _attachment_info(file, index)
+            if not info["supported"]:
+                raise MailError(info["reason"])
+            # Only an allowlisted extension is carried into the generated temporary path.
+            suffix = attachments.suffix_for(info["filename"])
+            with tempfile.TemporaryDirectory(prefix="email-agent-") as directory:
+                path = Path(directory) / f"payload{suffix}"
+                file.SaveAsFile(str(path))
+                with path.open("rb") as stream:
+                    data = stream.read(attachments.MAX_BYTES + 1)
+        except MailError:
+            raise
+        except Exception:  # noqa: BLE001 - do not expose COM errors or local paths
+            raise MailError(
+                "Outlook could not export the attachment. Check protection and local permissions."
+            ) from None
+        if not 0 < len(data) <= attachments.MAX_BYTES:
+            raise MailError("Attachment is empty or exceeds the 15 MiB limit.")
+        return info, data
 
     def _compose(self, mail: Outgoing):
         self.config.require_send()

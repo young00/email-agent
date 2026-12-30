@@ -26,6 +26,10 @@ async def test_stdio_discovery_before_setup(tmp_path):
             "list_messages",
             "search_messages",
             "read_message",
+            "list_attachments",
+            "read_attachment",
+            "summarize_attachment",
+            "summarize_attachments",
             "send_email",
             "connection_status",
             "open_compose",
@@ -34,6 +38,13 @@ async def test_stdio_discovery_before_setup(tmp_path):
         assert tools["send_email"].annotations.readOnlyHint is False
         assert tools["send_email"].annotations.idempotentHint is False
         assert tools["read_message"].annotations.readOnlyHint
+        for name in (
+            "list_attachments",
+            "read_attachment",
+            "summarize_attachment",
+            "summarize_attachments",
+        ):
+            assert tools[name].annotations.readOnlyHint
         result = await client.call_tool("connection_status", {})
         assert result.isError and any(
             term in result.content[0].text for term in ["setup", "Windows"]

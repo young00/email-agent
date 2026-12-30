@@ -98,6 +98,21 @@ def parser():
     read = commands.add_parser("read", help="Read a plain-text message by ID")
     read.add_argument("message_id")
     read.add_argument("--offset", type=int, default=0)
+    files = commands.add_parser("attachments", help="List attachments on a message")
+    files.add_argument("message_id")
+    summaries = commands.add_parser("summarize-attachments", help="Summarize files on a message")
+    summaries.add_argument("message_id")
+    summaries.add_argument("--offset", type=int, default=0)
+    summaries.add_argument("--markdown", action="store_true", help="Print local Markdown summaries")
+    for name, help_text in [
+        ("read-attachment", "Extract a page of attachment text or rows"),
+        ("summarize-attachment", "Summarize a file locally"),
+    ]:
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("message_id")
+        command.add_argument("index", type=int, help="One-based attachment index")
+        if name == "read-attachment":
+            command.add_argument("--offset", type=int, default=0)
     send = commands.add_parser("send", help="Review and send an email interactively")
     send.add_argument(
         "--to", action="append", required=True, help="One address, repeat for multiple"
@@ -134,6 +149,20 @@ def run(args):
             return outlook.call(Mailbox.search, args.query, args.limit)
         case "read":
             return outlook.call(Mailbox.read, args.message_id, args.offset)
+        case "attachments":
+            return outlook.call(Mailbox.list_attachments, args.message_id)
+        case "summarize-attachments":
+            result = outlook.summarize_attachments(args.message_id, args.offset)
+            if args.markdown:
+                from .markdown import render_summaries
+
+                print(render_summaries(result), end="")
+                return
+            return result
+        case "read-attachment":
+            return outlook.attachment_content(args.message_id, args.index, args.offset)
+        case "summarize-attachment":
+            return outlook.attachment_content(args.message_id, args.index)
         case "send":
             if not sys.stdin.isatty() or not sys.stdout.isatty():
                 raise MailError("Sending requires interactive terminal review.")
